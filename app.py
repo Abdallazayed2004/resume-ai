@@ -90,7 +90,7 @@ def get_pipeline() -> RAGPipeline:
         chunk_overlap=150,
         retrieval_k=5,
         groq_api_key=groq_api_key,
-        groq_model="llama-3.1-8b-instant",
+        groq_model="openai/gpt-oss-20b",
     )
     logger.info("RAGPipeline ready.")
     return pipeline

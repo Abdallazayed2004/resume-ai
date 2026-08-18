@@ -182,7 +182,7 @@ class LLMEngine:
         temperature: float = 0.1,
         base_url: str = "http://localhost:11434",
         context_window: int = 4096,
-        groq_model: str = "llama-3.1-8b-instant",
+        groq_model: str = "openai/gpt-oss-20b",
         groq_api_key: Optional[str] = None,
     ):
         self.model_name = model_name

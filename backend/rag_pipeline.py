@@ -67,7 +67,7 @@ class RAGPipeline:
         chunk_overlap: int = 150,
         retrieval_k: int = 5,
         groq_api_key: str = "",
-        groq_model: str = "llama3-8b-8192",
+        groq_model: str = "openai/gpt-oss-20b",
     ):
         """
         Args:
