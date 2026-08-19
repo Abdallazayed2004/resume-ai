@@ -6,6 +6,7 @@ from typing import List
 import streamlit as st
 from frontend.styles import score_verdict, provider_badge_html
 from backend.rag_pipeline import RAGPipeline
+from utils.pdf_export import text_report_to_pdf_bytes
 
 
 def _section(text: str, header: str) -> List[str]:
@@ -143,13 +144,25 @@ def render_analysis_page(pipeline: RAGPipeline) -> None:
     with st.expander("📄 View Full Raw Report"):
         st.text(report)
 
-    # Download
-    st.download_button(
-        "⬇ Download Report",
-        data=report,
-        file_name="resume_analysis.txt",
-        mime="text/plain",
-    )
+    # Download — PDF (primary) + TXT (secondary)
+    col_dl1, col_dl2 = st.columns(2)
+    with col_dl1:
+        st.download_button(
+            "⬇ Download PDF",
+            data=text_report_to_pdf_bytes(report, title="Resume Analysis Report"),
+            file_name="resume_analysis.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+            type="primary",
+        )
+    with col_dl2:
+        st.download_button(
+            "⬇ Download TXT",
+            data=report,
+            file_name="resume_analysis.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
 
     # Actions
     st.divider()

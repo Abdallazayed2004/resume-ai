@@ -2,6 +2,7 @@
 
 import streamlit as st
 from backend.rag_pipeline import RAGPipeline
+from utils.pdf_export import markdown_cv_to_pdf_bytes
 
 
 def render_cv_page(pipeline: RAGPipeline) -> None:
@@ -79,6 +80,28 @@ def render_cv_page(pipeline: RAGPipeline) -> None:
         with tab_raw:
             st.code(cv_text, language="markdown")
             st.caption("Copy the above Markdown and paste into your favourite editor (Notion, Typora, VS Code, etc.).")
+
+        st.divider()
+
+        # Download — PDF (primary) + Markdown (secondary)
+        col_dl1, col_dl2 = st.columns(2)
+        with col_dl1:
+            st.download_button(
+                "⬇ Download CV (PDF)",
+                data=markdown_cv_to_pdf_bytes(cv_text),
+                file_name="tailored_cv.pdf",
+                mime="application/pdf",
+                type="primary",
+                use_container_width=True,
+            )
+        with col_dl2:
+            st.download_button(
+                "⬇ Download CV (Markdown)",
+                data=cv_text,
+                file_name="tailored_cv.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
 
         st.divider()
 
