@@ -15,6 +15,7 @@ Architecture:
 Set GROQ_API_KEY in your environment or .env file to enable Groq.
 """
 
+import json
 import logging
 import os
 import re
@@ -25,6 +26,18 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Input size guards
+# ---------------------------------------------------------------------------
+# Previously the resume/job text was hard-truncated to ~2-3k chars before the
+# LLM ever saw it, which silently dropped the tail of most resumes (skills,
+# certifications, later experience) and directly cost real ATS keyword matches.
+# We now pass the FULL text, keeping only a generous ceiling so a pathologically
+# large upload can't blow the model's context window. A normal 1-2 page resume
+# (~4-8k chars) is well under these limits, i.e. effectively untruncated.
+MAX_RESUME_CHARS = 18000
+MAX_JOB_CHARS = 12000
 
 # ---------------------------------------------------------------------------
 # Prompt Templates
@@ -124,38 +137,52 @@ CV_GENERATION_PROMPT = ChatPromptTemplate.from_messages([
         """You are a professional resume writer and career coach with 15+ years of experience.
 Your task is to write a polished, ATS-optimised CV tailored specifically to the provided job description.
 
-IMPORTANT: Base the CV on the candidate's existing resume content. Rewrite, reorganise, and enhance
-it to maximise alignment with the job description. Do NOT invent experience that is not present.
+STRICT RULES (these directly affect ATS parseability — follow them exactly):
+1. Base everything on the candidate's existing resume. Do NOT invent experience, employers,
+   job titles, dates, degrees, or skills that are not present in the source resume.
+2. PRESERVE the candidate's exact technical terms, tool names, and keywords verbatim.
+   Write "JavaScript", "PostgreSQL", "CI/CD", "Kubernetes" exactly as-is — never abbreviate,
+   translate, expand, or paraphrase a technology name. Exact spelling is what ATS systems match.
+3. Do NOT drop skills or details in the name of being concise. Preserve ALL of the candidate's
+   real skills and experience, and maximise coverage of the target keywords below where the
+   candidate's background genuinely supports them.
+4. TARGET KEYWORDS to weave in wherever they are genuinely supported by the resume (use each
+   keyword's exact spelling; do not force unsupported ones):
+   {keywords}
+5. NEVER output placeholder text in square brackets. If a piece of information (phone, LinkedIn,
+   a date) is not present in the resume, simply OMIT that line or detail entirely. Under no
+   circumstances write "[email]", "[phone]", "[Company Name]", "[Dates]" or any bracketed text.
 
 CONTEXT FROM DOCUMENTS:
 {context}
 
-Output the CV in the following Markdown format:
+Output the CV in this exact Markdown structure. Use STANDARD section headings verbatim
+(these are the headings real ATS parsers expect). Omit any whole section you have no data for:
 
-# [Candidate Full Name]
-[email] | [phone] | [LinkedIn or city, if available]
-
----
+# Full Name
+email, phone, location   ← include ONLY the contact details that actually exist, comma-separated
 
 ## Professional Summary
-[3-4 impactful sentences tailored to the target role]
+3-4 impactful sentences tailored to the target role.
 
-## Core Skills
-- [Skill 1] · [Skill 2] · [Skill 3] · [Skill 4]
-- [Skill 5] · [Skill 6] · [Skill 7] · [Skill 8]
+## Skills
+Comma-separated list of concrete skills and technologies, exact spelling, on one or more lines.
 
-## Professional Experience
-### [Job Title] — [Company Name] | [Dates]
-- [Achievement-focused bullet with metrics if possible]
-- [Another strong bullet]
+## Work Experience
+### Job Title, Company Name
+Start Date to End Date
+- Achievement-focused bullet with metrics where available
+- Another strong bullet
 
 ## Education
-### [Degree] — [Institution] | [Year]
+### Degree, Institution
+Year
 
-## Certifications & Tools
-- [Tool / cert 1], [Tool / cert 2], ...
+## Certifications
+- Certification or tool name, exact spelling
 
-Keep the language professional, concise, and action-verb driven.""",
+Use professional, action-verb-driven language. Standard headings, plain commas, no pipes,
+no special separator characters.""",
     ),
     ("human", "Write an optimised CV for this candidate:\n\nExisting Resume:\n{resume_text}\n\nTarget Job Description:\n{job_text}"),
 ])
@@ -356,8 +383,8 @@ class LLMEngine:
         logger.info("Generating resume analysis…")
         return self._invoke_with_fallback(ANALYSIS_PROMPT, {
             "context": context,
-            "resume_text": resume_text[:2500],
-            "job_text": job_text[:2000],
+            "resume_text": resume_text[:MAX_RESUME_CHARS],
+            "job_text": job_text[:MAX_JOB_CHARS],
         })
 
     def generate_interview_questions(
@@ -370,8 +397,8 @@ class LLMEngine:
         logger.info("Generating interview questions…")
         return self._invoke_with_fallback(INTERVIEW_PROMPT, {
             "context": context,
-            "resume_text": resume_text[:2000],
-            "job_text": job_text[:2000],
+            "resume_text": resume_text[:MAX_RESUME_CHARS],
+            "job_text": job_text[:MAX_JOB_CHARS],
         })
 
     def generate_cv(
@@ -379,15 +406,102 @@ class LLMEngine:
         resume_text: str,
         job_text: str,
         context_documents: Optional[List[Document]] = None,
+        keywords: Optional[List[str]] = None,
     ) -> str:
-        """Generate an optimised, ATS-ready CV tailored to the job description."""
+        """
+        Generate an optimised, ATS-ready CV tailored to the job description.
+
+        Args:
+            resume_text:       Full resume text (no longer truncated).
+            job_text:          Full job description text.
+            context_documents: Retrieved chunks for extra grounding.
+            keywords:          Target keywords (typically the ATS keywords the
+                               analysis step found missing) to weave in verbatim
+                               where the candidate's background supports them.
+        """
         context = self._format_context(context_documents) if context_documents else ""
-        logger.info("Generating tailored CV…")
+        if keywords:
+            keywords_str = ", ".join(keywords)
+        else:
+            keywords_str = "(no specific target keywords supplied — preserve the candidate's own terms)"
+        logger.info("Generating tailored CV… (%d target keywords)", len(keywords or []))
         return self._invoke_with_fallback(CV_GENERATION_PROMPT, {
             "context": context,
-            "resume_text": resume_text[:3000],
-            "job_text": job_text[:2000],
+            "keywords": keywords_str,
+            "resume_text": resume_text[:MAX_RESUME_CHARS],
+            "job_text": job_text[:MAX_JOB_CHARS],
         })
+
+    # ------------------------------------------------------------------
+    # Job-search profile extraction (for Job Recommendations feature)
+    # ------------------------------------------------------------------
+
+    def extract_job_search_profile(
+        self,
+        resume_text: str,
+        job_text: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Distill the CV (+ optional target job) into a structured search profile
+        usable by a jobs API: a primary job title, top skill keywords, seniority,
+        and any location hint.
+
+        Returns a dict: {"job_title", "keywords" (list), "seniority", "location"}.
+        Falls back to a purely local heuristic if the LLM is unavailable or the
+        response can't be parsed, so this never hard-fails the feature.
+        """
+        prompt = ChatPromptTemplate.from_messages([
+            ("system",
+             """You extract a concise job-search profile from a candidate's resume.
+Respond with ONLY a JSON object, no prose, in exactly this shape:
+{{"job_title": "string - the single best-fit job title to search for",
+  "keywords": ["5-8 core skill keywords, exact spelling"],
+  "seniority": "junior|mid|senior|lead or empty string",
+  "location": "city or country if clearly present in the resume, else empty string"}}"""),
+            ("human", "Resume:\n{resume_text}\n\nTarget role (optional):\n{job_text}"),
+        ])
+
+        # Local fallback built from transparent keyword extraction
+        def _fallback() -> Dict[str, Any]:
+            try:
+                from utils.ats_score import extract_keywords
+                kws = extract_keywords(job_text or resume_text, max_keywords=8)
+            except Exception:
+                kws = []
+            return {
+                "job_title": (kws[0] if kws else "").title(),
+                "keywords": kws,
+                "seniority": "",
+                "location": "",
+            }
+
+        try:
+            raw = self._invoke_with_fallback(prompt, {
+                "resume_text": resume_text[:MAX_RESUME_CHARS],
+                "job_text": job_text[:MAX_JOB_CHARS],
+            })
+        except Exception as exc:
+            logger.warning("Job-search profile LLM call failed: %s", exc)
+            return _fallback()
+
+        # Tolerant JSON extraction: grab the first {...} block
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not match:
+            logger.warning("No JSON found in profile response; using fallback.")
+            return _fallback()
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            logger.warning("Profile JSON parse failed; using fallback.")
+            return _fallback()
+
+        # Normalize shape
+        return {
+            "job_title": str(data.get("job_title", "")).strip(),
+            "keywords": [str(k).strip() for k in data.get("keywords", []) if str(k).strip()],
+            "seniority": str(data.get("seniority", "")).strip(),
+            "location": str(data.get("location", "")).strip(),
+        }
 
     # ------------------------------------------------------------------
     # Conversational Q&A

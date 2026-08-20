@@ -22,6 +22,7 @@ def render_sidebar(pipeline) -> str:
             ("🎤 Interview", "interview"),
             ("📝 Generate CV", "cv"),
             ("💬 Chat",      "chat"),
+            ("💼 Jobs",      "jobs"),
             ("ℹ️ About",     "about"),
         ]
 
@@ -93,8 +94,9 @@ def render_sidebar(pipeline) -> str:
         if st.button("🔄 Reset Session", key="reset_all", use_container_width=True):
             for k in ["resume_text", "job_text", "resume_docs", "job_docs",
                   "analysis_report", "interview_questions", "match_score",
-                  "is_indexed", "chat_history", "resume_filename", "job_source",
-                  "generated_cv"]:
+                  "ats_coverage", "is_indexed", "chat_history", "resume_filename",
+                  "job_source", "generated_cv", "job_matches", "job_location",
+                  "job_query"]:
                 st.session_state.pop(k, None)
             pipeline.vector_store.reset()
             pipeline.reset_chat()

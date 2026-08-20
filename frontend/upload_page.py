@@ -134,13 +134,14 @@ def render_upload_page(pipeline: RAGPipeline) -> None:
                 # Step 2: Run analysis
                 with st.spinner("Step 2/2 — Generating AI analysis…"):
                     try:
-                        report, score = pipeline.run_analysis(
+                        report, score, coverage = pipeline.run_analysis(
                             st.session_state["resume_text"],
                             st.session_state["job_text"],
                         )
                         st.session_state.update({
                             "analysis_report": report,
                             "match_score": score,
+                            "ats_coverage": coverage,
                             "current_page": "analysis",
                         })
                         st.rerun()

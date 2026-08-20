@@ -64,6 +64,7 @@ from frontend.analysis_page import render_analysis_page
 from frontend.interview_page import render_interview_page
 from frontend.cv_page import render_cv_page
 from frontend.chat_page import render_chat_page
+from frontend.jobs_page import render_jobs_page
 from frontend.about_page import render_about_page
 
 
@@ -83,6 +84,14 @@ def get_pipeline() -> RAGPipeline:
     else:
         logger.info("No GROQ_API_KEY — will fall back to Ollama (gemma2:2b).")
 
+    # Job-search credentials (optional — feature stays disabled without them).
+    # JSearch is primary (covers Egypt/MENA); Adzuna is a fallback.
+    jsearch_api_key = os.environ.get("JSEARCH_API_KEY", "")
+    jsearch_country = os.environ.get("JSEARCH_COUNTRY", "eg")
+    adzuna_app_id = os.environ.get("ADZUNA_APP_ID", "")
+    adzuna_app_key = os.environ.get("ADZUNA_APP_KEY", "")
+    adzuna_country = os.environ.get("ADZUNA_COUNTRY", "gb")
+
     pipeline = RAGPipeline(
         embedding_model="sentence-transformers/all-MiniLM-L6-v2",
         llm_model="gemma2:2b",
@@ -91,6 +100,11 @@ def get_pipeline() -> RAGPipeline:
         retrieval_k=5,
         groq_api_key=groq_api_key,
         groq_model="openai/gpt-oss-20b",
+        jsearch_api_key=jsearch_api_key,
+        jsearch_country=jsearch_country,
+        adzuna_app_id=adzuna_app_id,
+        adzuna_app_key=adzuna_app_key,
+        adzuna_country=adzuna_country,
     )
     logger.info("RAGPipeline ready.")
     return pipeline
@@ -109,11 +123,15 @@ def init_session_state() -> None:
         "analysis_report":      "",
         "interview_questions":  "",
         "match_score":          None,
+        "ats_coverage":         None,
         "is_indexed":           False,
         "resume_filename":      "",
         "job_source":           "",
         "chat_history":         [],
         "generated_cv":         "",
+        "job_matches":          [],
+        "job_location":         "",
+        "job_query":            "",
         "current_page":         "upload",
     }
     for key, default in defaults.items():
@@ -142,6 +160,8 @@ def main() -> None:
         render_cv_page(pipeline)
     elif selected_page == "chat":
         render_chat_page(pipeline)
+    elif selected_page == "jobs":
+        render_jobs_page(pipeline)
     elif selected_page == "about":
         render_about_page()
     else:

@@ -37,8 +37,9 @@ def _section(text: str, header: str) -> List[str]:
 def render_analysis_page(pipeline: RAGPipeline) -> None:
     st.markdown("## 📊 Analysis Report")
 
-    report = st.session_state.get("analysis_report", "")
-    score  = st.session_state.get("match_score")
+    report   = st.session_state.get("analysis_report", "")
+    score    = st.session_state.get("match_score")
+    coverage = st.session_state.get("ats_coverage") or {}
 
     if not report:
         st.info("No analysis yet. Upload your documents and run analysis first.")
@@ -75,7 +76,33 @@ def render_analysis_page(pipeline: RAGPipeline) -> None:
                 </div>""",
                 unsafe_allow_html=True,
             )
-        st.caption("Based on semantic similarity and skills overlap via AI analysis.")
+        if coverage.get("total"):
+            st.caption(
+                f"**Keyword coverage** — {len(coverage.get('matched', []))} of "
+                f"{coverage['total']} job-description keywords found in your resume. "
+                "Computed locally by exact keyword matching (transparent, not an AI guess)."
+            )
+        else:
+            st.caption("Keyword-coverage score computed locally against the job description.")
+
+    st.divider()
+
+    # Transparent keyword breakdown (the evidence behind the score)
+    if coverage.get("total"):
+        with st.expander("🔑 Keyword coverage detail (what the score is based on)"):
+            kc1, kc2 = st.columns(2)
+            with kc1:
+                st.markdown("**✅ Matched keywords**")
+                matched = coverage.get("matched", [])
+                st.write(", ".join(matched) if matched else "_None_")
+            with kc2:
+                st.markdown("**❌ Missing keywords**")
+                missing = coverage.get("missing", [])
+                st.write(", ".join(missing) if missing else "_None_")
+            st.caption(
+                "Missing keywords are exactly what the **Generate CV** page will try to "
+                "weave into your tailored CV (only where your background supports them)."
+            )
 
     st.divider()
 
@@ -172,11 +199,15 @@ def render_analysis_page(pipeline: RAGPipeline) -> None:
             if st.session_state.get("is_indexed"):
                 with st.spinner("Re-analysing…"):
                     try:
-                        r, s = pipeline.run_analysis(
+                        r, s, cov = pipeline.run_analysis(
                             st.session_state["resume_text"],
                             st.session_state["job_text"],
                         )
-                        st.session_state.update({"analysis_report": r, "match_score": s})
+                        st.session_state.update({
+                            "analysis_report": r,
+                            "match_score": s,
+                            "ats_coverage": cov,
+                        })
                         st.rerun()
                     except Exception as e:
                         st.error(str(e))

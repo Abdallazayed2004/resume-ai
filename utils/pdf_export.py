@@ -57,6 +57,41 @@ def _inline_bold(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
 
 
+# Matches leftover template placeholders like [email], [phone], [Company Name],
+# [Dates], [LinkedIn or city]. Length-bounded so real bracketed content in a
+# sentence is unlikely to be caught.
+_PLACEHOLDER_RE = re.compile(r"\[[^\]\n]{0,60}\]")
+
+# A line that, after placeholder removal, is only separators/whitespace.
+_SEPARATORS_ONLY_RE = re.compile(r"^[\s,·|—–\-*]*$")
+
+
+def _strip_placeholders(text: str) -> str:
+    """
+    Guarantee no square-bracket placeholder ever survives into the output PDF.
+
+    Removes ``[...]`` tokens, then drops any line that has collapsed to nothing
+    but separators/punctuation (e.g. a contact line that was ``[email] | [phone]``
+    and is now just ``| ``). This is a defensive backstop on top of the prompt
+    rule that forbids placeholders in the first place.
+    """
+    cleaned_lines = []
+    for raw in text.splitlines():
+        line = _PLACEHOLDER_RE.sub("", raw)
+        # Collapse separator debris left behind (e.g. ", ," or " | ")
+        line = re.sub(r"\s*[,|]\s*(?=[,|]|$)", "", line).rstrip()
+        # Keep markdown structural lines (---, ##, ###) even if "separator-like"
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped == "---":
+            cleaned_lines.append(line)
+            continue
+        if _SEPARATORS_ONLY_RE.match(line):
+            # Line became empty/meaningless after stripping -> drop it
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines)
+
+
 # ---------------------------------------------------------------------------
 # Plain-text report (Analysis Report) → PDF
 # ---------------------------------------------------------------------------
@@ -136,7 +171,12 @@ def markdown_cv_to_pdf_bytes(cv_markdown: str) -> bytes:
     """
     Render the Markdown CV produced by the LLM (# / ## headings, --- dividers,
     - bullets, **bold**) into a polished single-column PDF.
+
+    Defensive: strips any residual ``[placeholder]`` tokens first, so unfilled
+    template fields can never appear in the exported CV (an ATS reads those as
+    garbage and penalises them).
     """
+    cv_markdown = _strip_placeholders(cv_markdown)
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=A4,
